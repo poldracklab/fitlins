@@ -33,7 +33,12 @@ finally:
     from .. import __version__
     from ..workflows import init_fitlins_wf
     from ..utils import bids as fub, config
-    from ..viz.reports import build_report_dict, write_full_report
+    from ..viz.reports import (
+        REPORT_LEVEL_CHOICES,
+        build_report_dict,
+        normalize_report_levels,
+        write_full_report,
+    )
 
 
 logging.addLevelName(25, 'IMPORTANT')  # Add a new level between INFO and WARNING
@@ -213,6 +218,21 @@ def get_parser():
         default=False,
         help='skip running of workflow and generate reports',
     )
+    g_perfm.add_argument(
+        '--report-levels',
+        action='store',
+        nargs='+',
+        default=None,
+        choices=REPORT_LEVEL_CHOICES,
+        help=(
+            'BIDS Stats Models levels for which to generate visual reports '
+            '(one or more of: run, session, subject, dataset; or "all" / "none"). '
+            'By default, reports are generated for all levels in the model. '
+            'For example, pass `--report-levels dataset` to skip run- and '
+            'subject-level report plots on large datasets, or '
+            '`--report-levels none` to disable report generation.'
+        ),
+    )
 
     g_other = parser.add_argument_group('Other options')
     g_other.add_argument(
@@ -266,6 +286,9 @@ def run_fitlins(argv=None):
 
     warnings.showwarning = _warn_redirect
     opts = get_parser().parse_args(argv)
+    report_levels = normalize_report_levels(opts.report_levels)
+    if opts.reports_only and not report_levels:
+        raise ValueError("Cannot combine --reports-only with --report-levels none.")
 
     force_index = [
         # If entry looks like `/<pattern>/`, treat `<pattern>` as a regex
@@ -407,6 +430,7 @@ def run_fitlins(argv=None):
         drift_model=opts.drift_model,
         estimator=opts.estimator,
         errorts=opts.error_ts,
+        report_levels=report_levels,
     )
     fitlins_wf.config = deepcopy(config.get_fitlins_config()._sections)
 
@@ -421,19 +445,22 @@ def run_fitlins(argv=None):
             logger.critical(f"FitLins failed: {e}")
             raise
 
-    run_context = {
-        'version': __version__,
-        'command': ' '.join(sys.argv),
-        'timestamp': time.strftime('%Y-%m-%d %H:%M:%S %z'),
-    }
+    if report_levels:
+        run_context = {
+            'version': __version__,
+            'command': ' '.join(sys.argv),
+            'timestamp': time.strftime('%Y-%m-%d %H:%M:%S %z'),
+        }
 
-    selectors = {'desc': opts.desc_label, 'space': opts.space}
-    if subject_list is not None:
-        selectors['subject'] = subject_list
+        selectors = {'desc': opts.desc_label, 'space': opts.space}
+        if subject_list is not None:
+            selectors['subject'] = subject_list
 
-    graph.load_collections(**selectors)
-    report_dict = build_report_dict(opts.output_dir, work_dir, graph)
-    write_full_report(report_dict, run_context, opts.output_dir)
+        graph.load_collections(**selectors)
+        report_dict = build_report_dict(
+            opts.output_dir, work_dir, graph, report_levels=report_levels
+        )
+        write_full_report(report_dict, run_context, opts.output_dir)
 
     return retcode
 

@@ -12,7 +12,63 @@ PATH_PATTERNS = [
     '[run-{run}_]model-{model}.html'
 ]
 
+REPORT_LEVELS = ('run', 'session', 'subject', 'dataset')
+REPORT_LEVEL_CHOICES = REPORT_LEVELS + ('all', 'none')
+
 add_config_paths(fitlins=load_resource('fitlins.json'))
+
+
+def normalize_report_levels(report_levels=None):
+    """Normalize report level selection to a frozenset of BIDS Stats Models levels.
+
+    Parameters
+    ----------
+    report_levels : None, str, or iterable of str
+        Levels for which visual reports should be generated. Supported values are
+        ``'run'``, ``'session'``, ``'subject'``, ``'dataset'``, ``'all'``, and
+        ``'none'``. ``None`` enables all levels.
+
+    Returns
+    -------
+    frozenset of str
+        Enabled BIDS Stats Models levels (subset of ``REPORT_LEVELS``).
+
+    Raises
+    ------
+    ValueError
+        If an unknown level is given or ``'none'`` is combined with other levels.
+    """
+    if report_levels is None:
+        return frozenset(REPORT_LEVELS)
+
+    if isinstance(report_levels, str):
+        raw_levels = [report_levels]
+    else:
+        raw_levels = list(report_levels)
+
+    normalized = set()
+    for level in raw_levels:
+        if not isinstance(level, str):
+            raise ValueError(f"Report level must be a string, got {type(level).__name__}.")
+        normalized.add(level.lower())
+
+    invalid = sorted(normalized - set(REPORT_LEVEL_CHOICES))
+    if invalid:
+        valid_str = ', '.join(REPORT_LEVEL_CHOICES)
+        invalid_str = ', '.join(invalid)
+        raise ValueError(
+            f"Unknown report level(s): {invalid_str}. Valid choices are: {valid_str}."
+        )
+
+    if 'none' in normalized:
+        if len(normalized) > 1:
+            raise ValueError("'none' cannot be combined with other report levels.")
+        return frozenset()
+
+    if 'all' in normalized:
+        return frozenset(REPORT_LEVELS)
+
+    return frozenset(normalized)
 
 
 def displayify(contrast_name):
@@ -36,12 +92,18 @@ def deroot(val, root):
     return val
 
 
-def build_report_dict(deriv_dir, work_dir, graph):
+def build_report_dict(deriv_dir, work_dir, graph, report_levels=None):
+    enabled_levels = normalize_report_levels(report_levels)
     fl_layout = BIDSLayout(deriv_dir, config=['bids', 'derivatives', 'fitlins'], validate=False)
-    wd_layout = BIDSLayout(
-        Path(work_dir) / 'reportlets' / 'fitlins',
-        config=['bids', 'derivatives', 'fitlins'],
-        validate=False,
+    reportlet_dir = Path(work_dir) / 'reportlets' / 'fitlins'
+    wd_layout = (
+        BIDSLayout(
+            reportlet_dir,
+            config=['bids', 'derivatives', 'fitlins'],
+            validate=False,
+        )
+        if reportlet_dir.exists()
+        else None
     )
     all_pngs = fl_layout.get(extension='.png')
     fig_dirs = set(
@@ -66,8 +128,23 @@ def build_report_dict(deriv_dir, work_dir, graph):
     all_specs = {}
     load_all_specs(all_specs, None, graph.root_node)
 
+    subjects = set()
     for node, colls in all_specs.items():
-        report_node = {'name': node, 'analyses': []}
+        for coll in colls:
+            subj = coll.entities.get('subject')
+            if subj:
+                subjects.add(subj)
+            else:
+                for contrast_info in coll.contrasts:
+                    c_subj = contrast_info.entities.get('subject')
+                    if c_subj:
+                        subjects.add(c_subj)
+
+        node_level = graph.nodes[node].level
+        if node_level not in enabled_levels:
+            continue
+
+        report_node = {'name': node, 'level': node_level, 'analyses': []}
         report['nodes'].append(report_node)
         for coll in colls:
             contrasts = coll.contrasts
@@ -119,7 +196,11 @@ def build_report_dict(deriv_dir, work_dir, graph):
             correlation_matrix = fl_layout.get(suffix='corr', extension='svg', **ents)
             contrast_matrix = fl_layout.get(suffix='contrasts', extension='svg', **ents)
 
-            warning = wd_layout.get(extension='.html', suffix='snippet', **ents)
+            warning = (
+                wd_layout.get(extension='.html', suffix='snippet', **ents)
+                if wd_layout is not None
+                else []
+            )
             if design_matrix:
                 analysis_dict['design_matrix'] = design_matrix[0].path
             if correlation_matrix:
@@ -129,10 +210,7 @@ def build_report_dict(deriv_dir, work_dir, graph):
             if warning:
                 analysis_dict['warning'] = Path(warning[0].path).read_text()
 
-    # Get subjects hackily
-    report['subjects'] = sorted(
-        {analysis_dict['entities']['subject'] for analysis_dict in report['nodes'][0]['analyses']}
-    )
+    report['subjects'] = sorted(subjects)
 
     return report
 

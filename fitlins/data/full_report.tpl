@@ -43,6 +43,7 @@ summary.heading-2 {
         </details>
 
         <!-- { % for node in nodes % } -->
+        {% if nodes and (nodes.0.level is not defined or nodes.0.level == 'run') %}
         {% set node = nodes.0 %}
         <h2>{{ node.name|capitalize }} level</h2>
 
@@ -89,6 +90,7 @@ summary.heading-2 {
         {% endif %}
         {% endfor %}
         </details>
+        {% endif %}
 
         <!-- { % endfor %} -->
     </div>
