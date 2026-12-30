@@ -19,6 +19,7 @@ def init_fitlins_wf(
     drift_model=None,
     base_dir=None,
     name='fitlins_wf',
+    report_levels=None,
 ):
     from nipype.interfaces import utility as niu
     from nipype.pipeline import engine as pe
@@ -38,6 +39,10 @@ def init_fitlins_wf(
         GlassBrainPlot,
     )
     from ..utils import snake_to_camel
+    from ..viz.reports import normalize_report_levels
+
+    enabled_report_levels = normalize_report_levels(report_levels)
+    plot_run_reports = 'run' in enabled_report_levels
 
     if estimator == 'afni':
         from ..interfaces.afni import FirstLevelModel
@@ -183,43 +188,6 @@ def init_fitlins_wf(
         for node in graph.nodes.values()
         if node.level == 'run'
     ][0]
-    reportlet_dir = Path(base_dir) / 'reportlets' / 'fitlins'
-    reportlet_dir.mkdir(parents=True, exist_ok=True)
-    snippet_pattern = (
-        'node-{node}/[sub-{subject}/][ses-{session}/][sub-{subject}_]'
-        '[ses-{session}_][task-{task}_][run-{run}_]snippet.html'
-    )
-    ds_model_warnings = pe.MapNode(
-        BIDSDataSink(base_directory=str(reportlet_dir), path_patterns=snippet_pattern, fixed_entities={'node': n_run}),
-        iterfield=['entities', 'in_file'],
-        run_without_submitting=True,
-        name='ds_model_warning',
-    )
-
-    plot_design = pe.MapNode(DesignPlot(image_type='svg'), iterfield='data', name='plot_design')
-
-    plot_corr = pe.MapNode(
-        DesignCorrelationPlot(image_type='svg'),
-        iterfield=['data', 'contrast_info'],
-        name='plot_corr',
-    )
-
-    plot_run_contrast_matrix = pe.MapNode(
-        ContrastMatrixPlot(image_type='svg'),
-        iterfield=['data', 'contrast_info'],
-        name='plot_run_contrast_matrix',
-    )
-
-    ds_design = pe.MapNode(
-        BIDSDataSink(
-            base_directory=out_dir,
-            fixed_entities={"level": "run", 'suffix': 'design', 'node': n_run},
-            path_patterns=image_pattern,
-        ),
-        iterfield=['entities', 'in_file'],
-        run_without_submitting=True,
-        name='ds_design',
-    )
 
     ds_design_matrix = pe.MapNode(
         BIDSDataSink(
@@ -232,43 +200,93 @@ def init_fitlins_wf(
         name='ds_design_matrix',
     )
 
-    ds_corr = pe.MapNode(
-        BIDSDataSink(
-            base_directory=out_dir,
-            fixed_entities={"level": "run", 'suffix': 'corr', 'node': n_run},
-            path_patterns=image_pattern,
-        ),
-        iterfield=['entities', 'in_file'],
-        run_without_submitting=True,
-        name='ds_corr',
-    )
-
-    ds_run_contrasts = pe.MapNode(
-        BIDSDataSink(
-            base_directory=out_dir,
-            fixed_entities={"level": "run", 'suffix': 'contrasts', 'node': n_run},
-            path_patterns=image_pattern,
-        ),
-        iterfield=['entities', 'in_file'],
-        run_without_submitting=True,
-        name='ds_run_contrasts',
-    )
-
     #
     # General Connections
     #
     wf.connect(
         [
-            (loader, ds_model_warnings, [('warnings', 'in_file')]),
             (loader, design_matrix, [('design_info', 'design_info')]),
             (getter, design_matrix, [('bold_files', 'bold_file')]),
-            (design_matrix, plot_design, [('design_matrix', 'data')]),
-            (design_matrix, plot_run_contrast_matrix, [('design_matrix', 'data')]),
-            (design_matrix, plot_corr, [('design_matrix', 'data')]),
             (design_matrix, deindex_tsv, [('design_matrix', 'tsv')]),
             (deindex_tsv, ds_design_matrix, [('out', 'in_file')]),
         ]
     )
+
+    if plot_run_reports:
+        reportlet_dir = Path(base_dir) / 'reportlets' / 'fitlins'
+        reportlet_dir.mkdir(parents=True, exist_ok=True)
+        snippet_pattern = (
+            'node-{node}/[sub-{subject}/][ses-{session}/][sub-{subject}_]'
+            '[ses-{session}_][task-{task}_][run-{run}_]snippet.html'
+        )
+        ds_model_warnings = pe.MapNode(
+            BIDSDataSink(
+                base_directory=str(reportlet_dir),
+                path_patterns=snippet_pattern,
+                fixed_entities={'node': n_run},
+            ),
+            iterfield=['entities', 'in_file'],
+            run_without_submitting=True,
+            name='ds_model_warning',
+        )
+
+        plot_design = pe.MapNode(
+            DesignPlot(image_type='svg'), iterfield='data', name='plot_design'
+        )
+
+        plot_corr = pe.MapNode(
+            DesignCorrelationPlot(image_type='svg'),
+            iterfield=['data', 'contrast_info'],
+            name='plot_corr',
+        )
+
+        plot_run_contrast_matrix = pe.MapNode(
+            ContrastMatrixPlot(image_type='svg'),
+            iterfield=['data', 'contrast_info'],
+            name='plot_run_contrast_matrix',
+        )
+
+        ds_design = pe.MapNode(
+            BIDSDataSink(
+                base_directory=out_dir,
+                fixed_entities={"level": "run", 'suffix': 'design', 'node': n_run},
+                path_patterns=image_pattern,
+            ),
+            iterfield=['entities', 'in_file'],
+            run_without_submitting=True,
+            name='ds_design',
+        )
+
+        ds_corr = pe.MapNode(
+            BIDSDataSink(
+                base_directory=out_dir,
+                fixed_entities={"level": "run", 'suffix': 'corr', 'node': n_run},
+                path_patterns=image_pattern,
+            ),
+            iterfield=['entities', 'in_file'],
+            run_without_submitting=True,
+            name='ds_corr',
+        )
+
+        ds_run_contrasts = pe.MapNode(
+            BIDSDataSink(
+                base_directory=out_dir,
+                fixed_entities={"level": "run", 'suffix': 'contrasts', 'node': n_run},
+                path_patterns=image_pattern,
+            ),
+            iterfield=['entities', 'in_file'],
+            run_without_submitting=True,
+            name='ds_run_contrasts',
+        )
+
+        wf.connect(
+            [
+                (loader, ds_model_warnings, [('warnings', 'in_file')]),
+                (design_matrix, plot_design, [('design_matrix', 'data')]),
+                (design_matrix, plot_run_contrast_matrix, [('design_matrix', 'data')]),
+                (design_matrix, plot_corr, [('design_matrix', 'data')]),
+            ]
+        )
 
     def _select_specs(all_specs, name):
         spec = all_specs[name]
@@ -320,14 +338,6 @@ def init_fitlins_wf(
         )
 
         #
-        # Plotting
-        #
-
-        plot_contrasts = pe.MapNode(
-            GlassBrainPlot(image_type='png'), iterfield='data', name=f'plot_{name}_contrasts'
-        )
-
-        #
         # Derivatives
         #
 
@@ -354,15 +364,26 @@ def init_fitlins_wf(
             name=f'ds_{name}_contrast_maps',
         )
 
-        ds_contrast_plots = pe.Node(
-            BIDSDataSink(
-                base_directory=out_dir,
-                fixed_entities={'node': name},
-                path_patterns=contrast_plot_pattern,
-            ),
-            run_without_submitting=True,
-            name=f'ds_{name}_contrast_plots',
-        )
+        plot_node_reports = level in enabled_report_levels
+        if plot_node_reports:
+            #
+            # Plotting
+            #
+            plot_contrasts = pe.MapNode(
+                GlassBrainPlot(image_type='png'),
+                iterfield='data',
+                name=f'plot_{name}_contrasts',
+            )
+
+            ds_contrast_plots = pe.Node(
+                BIDSDataSink(
+                    base_directory=out_dir,
+                    fixed_entities={'node': name},
+                    path_patterns=contrast_plot_pattern,
+                ),
+                run_without_submitting=True,
+                name=f'ds_{name}_contrast_plots',
+            )
 
         if level == 'run':
             ds_model_maps = pe.Node(
@@ -381,33 +402,37 @@ def init_fitlins_wf(
                 run_without_submitting=True,
             )
 
-            wf.connect(
-                [
-                    (getter, model, [('bold_files', 'bold_file'), ('mask_files', 'mask_file')]),
-                    (design_matrix, model, [('design_matrix', 'design_matrix')]),
-                    (select_specs, getter, [('entities', 'entities')]),
-                    (select_specs, ds_model_warnings, [('entities', 'entities')]),
-                    (select_specs, ds_design, [('entities', 'entities')]),
-                    (select_specs, ds_design_matrix, [('entities', 'entities')]),
-                    (select_specs, ds_run_contrasts, [('entities', 'entities')]),
-                    (select_specs, ds_corr, [('entities', 'entities')]),
-                    (select_specs, plot_run_contrast_matrix, [('contrasts', 'contrast_info')]),
-                    (select_specs, plot_corr, [('contrasts', 'contrast_info')]),
-                    (plot_design, ds_design, [('figure', 'in_file')]),
-                    (plot_run_contrast_matrix, ds_run_contrasts, [('figure', 'in_file')]),
-                    (plot_corr, ds_corr, [('figure', 'in_file')]),
-                    (
-                        model,
-                        collate_mm,
-                        [('model_maps', 'model_maps'), ('model_metadata', 'model_metadata')],
-                    ),
-                    (
-                        collate_mm,
-                        ds_model_maps,
-                        [('model_maps', 'in_file'), ('model_metadata', 'entities')],
-                    ),
-                ]
-            )
+            run_connections = [
+                (getter, model, [('bold_files', 'bold_file'), ('mask_files', 'mask_file')]),
+                (design_matrix, model, [('design_matrix', 'design_matrix')]),
+                (select_specs, getter, [('entities', 'entities')]),
+                (select_specs, ds_design_matrix, [('entities', 'entities')]),
+                (
+                    model,
+                    collate_mm,
+                    [('model_maps', 'model_maps'), ('model_metadata', 'model_metadata')],
+                ),
+                (
+                    collate_mm,
+                    ds_model_maps,
+                    [('model_maps', 'in_file'), ('model_metadata', 'entities')],
+                ),
+            ]
+            if plot_run_reports:
+                run_connections.extend(
+                    [
+                        (select_specs, ds_model_warnings, [('entities', 'entities')]),
+                        (select_specs, ds_design, [('entities', 'entities')]),
+                        (select_specs, ds_run_contrasts, [('entities', 'entities')]),
+                        (select_specs, ds_corr, [('entities', 'entities')]),
+                        (select_specs, plot_run_contrast_matrix, [('contrasts', 'contrast_info')]),
+                        (select_specs, plot_corr, [('contrasts', 'contrast_info')]),
+                        (plot_design, ds_design, [('figure', 'in_file')]),
+                        (plot_run_contrast_matrix, ds_run_contrasts, [('figure', 'in_file')]),
+                        (plot_corr, ds_corr, [('figure', 'in_file')]),
+                    ]
+                )
+            wf.connect(run_connections)
 
         else:
             prev = node.parents[0].source.name
@@ -453,43 +478,47 @@ def init_fitlins_wf(
                     ]
                 )
 
-        wf.connect(
-            [
-                (loader, select_specs, [('all_specs', 'all_specs')]),
-                (select_specs, model, [('spec', 'spec')]),
-                (
-                    model,
-                    collate,
-                    [
-                        ('effect_maps', 'effect_maps'),
-                        ('variance_maps', 'variance_maps'),
-                        ('stat_maps', 'stat_maps'),
-                        ('zscore_maps', 'zscore_maps'),
-                        ('pvalue_maps', 'pvalue_maps'),
-                        ('contrast_metadata', 'contrast_metadata'),
-                    ],
-                ),
-                (
-                    collate,
-                    collate_outputs,
-                    [
-                        ('contrast_metadata', 'metadata'),
-                        ('effect_maps', 'effect_maps'),
-                        ('variance_maps', 'variance_maps'),
-                        ('stat_maps', 'stat_maps'),
-                        ('zscore_maps', 'zscore_maps'),
-                        ('pvalue_maps', 'pvalue_maps'),
-                    ],
-                ),
-                (collate, plot_contrasts, [('stat_maps', 'data')]),
-                (
-                    collate_outputs,
-                    ds_contrast_maps,
-                    [('out', 'in_file'), ('metadata', 'entities')],
-                ),
-                (collate, ds_contrast_plots, [('contrast_metadata', 'entities')]),
-                (plot_contrasts, ds_contrast_plots, [('figure', 'in_file')]),
-            ]
-        )
+        node_connections = [
+            (loader, select_specs, [('all_specs', 'all_specs')]),
+            (select_specs, model, [('spec', 'spec')]),
+            (
+                model,
+                collate,
+                [
+                    ('effect_maps', 'effect_maps'),
+                    ('variance_maps', 'variance_maps'),
+                    ('stat_maps', 'stat_maps'),
+                    ('zscore_maps', 'zscore_maps'),
+                    ('pvalue_maps', 'pvalue_maps'),
+                    ('contrast_metadata', 'contrast_metadata'),
+                ],
+            ),
+            (
+                collate,
+                collate_outputs,
+                [
+                    ('contrast_metadata', 'metadata'),
+                    ('effect_maps', 'effect_maps'),
+                    ('variance_maps', 'variance_maps'),
+                    ('stat_maps', 'stat_maps'),
+                    ('zscore_maps', 'zscore_maps'),
+                    ('pvalue_maps', 'pvalue_maps'),
+                ],
+            ),
+            (
+                collate_outputs,
+                ds_contrast_maps,
+                [('out', 'in_file'), ('metadata', 'entities')],
+            ),
+        ]
+        if plot_node_reports:
+            node_connections.extend(
+                [
+                    (collate, plot_contrasts, [('stat_maps', 'data')]),
+                    (collate, ds_contrast_plots, [('contrast_metadata', 'entities')]),
+                    (plot_contrasts, ds_contrast_plots, [('figure', 'in_file')]),
+                ]
+            )
+        wf.connect(node_connections)
 
     return wf

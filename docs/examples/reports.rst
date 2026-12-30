@@ -6,6 +6,14 @@ FitLins generates summary reports, written to ``<output dir>/fitlins/reports/``.
 This directory contains a report for each unit of analysis, with visualizations
 of design matrices and statistical outputs.
 
+On large datasets, generating report plots at lower analysis levels (such as
+``run`` or ``subject``) can add substantial runtime overhead. Use
+``--report-levels`` to restrict visual reports to specific BIDS Stats Models
+levels (for example, ``--report-levels dataset`` or
+``--report-levels run dataset``), or pass ``--report-levels none`` to skip
+report generation altogether while still saving all statistical map and design
+matrix derivatives.
+
 View `example report`_.
 
 ==============
